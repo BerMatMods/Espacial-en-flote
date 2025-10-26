@@ -1,0 +1,760 @@
+<div id="scene-container"></div>
+
+<style>
+  #scene-container {
+    width: 100%;
+    height: 100vh;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background-color: #000;
+  }
+</style>
+
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+      "three/addons/controls/OrbitControls": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/controls/OrbitControls.js",
+      "three/addons/postprocessing/EffectComposer": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/EffectComposer.js",
+      "three/addons/postprocessing/RenderPass": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/RenderPass.js",
+      "three/addons/postprocessing/ShaderPass": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/ShaderPass.js",
+      "three/addons/postprocessing/UnrealBloomPass": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/UnrealBloomPass.js",
+      "three/addons/postprocessing/OutputPass": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/OutputPass.js"
+    }
+  }
+</script>
+
+<script type="module">
+  import * as THREE from 'three';
+  import { OrbitControls } from 'three/addons/controls/OrbitControls';
+  import { EffectComposer } from 'three/addons/postprocessing/EffectComposer';
+  import { RenderPass } from 'three/addons/postprocessing/RenderPass';
+  import { ShaderPass } from 'three/addons/postprocessing/ShaderPass';
+  import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass';
+  import { OutputPass } from 'three/addons/postprocessing/OutputPass';
+
+  let scene, camera, renderer, controls, clock, composer;
+  let prismCore, energyVeins, crystalShards, particleField, pointLight, rayParticles;
+  let mouse = new THREE.Vector2(0, 0);
+  let targetRotation = new THREE.Vector2(0, 0);
+  let rayParticleCount = 1000;
+  let colorScheme = {
+    primary: new THREE.Color(0x12A4D9),
+    secondary: new THREE.Color(0xD9138A),
+    accent: new THREE.Color(0xE2D810),
+    dark: new THREE.Color(0x322E2F)
+  };
+
+  init();
+  animate();
+
+  function init() {
+    scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x000000, 0.035);
+    
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 1.8, 4.0);
+    
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.5;
+    document.getElementById('scene-container').appendChild(renderer.domElement);
+    
+    controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.5;
+    controls.minDistance = 1.8;
+    controls.maxDistance = 6.5;
+    controls.enablePan = false;
+    
+    clock = new THREE.Clock();
+    
+    scene.add(new THREE.AmbientLight(0x302050, 0.8));
+    const hemisphereLight = new THREE.HemisphereLight(0x606090, 0x080820, 0.5);
+    scene.add(hemisphereLight);
+    pointLight = new THREE.PointLight(0xffa0e0, 2.5, 10);
+    pointLight.position.set(1.5, 1.5, 1.5);
+    scene.add(pointLight);
+    const pointLight2 = new THREE.PointLight(0x80c0ff, 1.8, 8);
+    pointLight2.position.set(-2, -1, 1);
+    scene.add(pointLight2);
+    
+    const prismGeometry = new THREE.BoxGeometry(1, 3, 1, 8, 16, 8);
+    const prismVertexShader = `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      uniform float time;
+      uniform vec2 mouseInfluence;
+
+      vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+      vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+      vec4 permute(vec4 x) { return mod289(((x*34.0)+1.0)*x); }
+      vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+      float snoise(vec3 v) {
+        const vec2 C = vec2(1.0/6.0, 1.0/3.0);
+        const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+        vec3 i  = floor(v + dot(v, C.yyy));
+        vec3 x0 = v - i + dot(i, C.xxx);
+        vec3 g = step(x0.yzx, x0.xyz);
+        vec3 l = 1.0 - g;
+        vec3 i1 = min(g.xyz, l.zxy);
+        vec3 i2 = max(g.xyz, l.zxy);
+        vec3 x1 = x0 - i1 + C.xxx;
+        vec3 x2 = x0 - i2 + C.yyy;
+        vec3 x3 = x0 - D.yyy;
+        i = mod289(i);
+        vec4 p = permute(permute(permute(
+                  i.z + vec4(0.0, i1.z, i2.z, 1.0))
+                + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+                + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+        float n_ = 0.142857142857;
+        vec3 ns = n_ * D.wyz - D.xzx;
+        vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+        vec4 x_ = floor(j * ns.z);
+        vec4 y_ = floor(j - 7.0 * x_);
+        vec4 x = x_ * ns.x + ns.yyyy;
+        vec4 y = y_ * ns.x + ns.yyyy;
+        vec4 h = 1.0 - abs(x) - abs(y);
+        vec4 b0 = vec4(x.xy, y.xy);
+        vec4 b1 = vec4(x.zw, y.zw);
+        vec4 s0 = floor(b0) * 2.0 + 1.0;
+        vec4 s1 = floor(b1) * 2.0 + 1.0;
+        vec4 sh = -step(h, vec4(0.0));
+        vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+        vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+        vec3 p0 = vec3(a0.xy, h.x);
+        vec3 p1 = vec3(a0.zw, h.y);
+        vec3 p2 = vec3(a1.xy, h.z);
+        vec3 p3 = vec3(a1.zw, h.w);
+        vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+        p0 *= norm.x;
+        p1 *= norm.y;
+        p2 *= norm.z;
+        p3 *= norm.w;
+        vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+        m = m * m;
+        return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+      }
+
+      void main() {
+        vUv = uv;
+        vNormal = normal;
+        float noiseScale = 2.0;
+        float noiseTime = time * 0.8;
+        vec3 noisePos = position * noiseScale + vec3(mouseInfluence * 0.3, 0.0);
+        float noise = snoise(noisePos + vec3(noiseTime)) * 0.15;
+        float detail = sin(time * 1.2 + position.y * 5.0 + position.x * 3.0) * 0.08;
+        detail += cos(time * 0.7 + position.z * 4.0) * 0.05;
+        vec3 transformed = position;
+        transformed += normal * (noise + detail);
+        transformed.xz += mouseInfluence * 0.03 * (1.0 - abs(position.y * 0.3));
+        vPosition = transformed;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+      }
+    `;
+    
+    const prismFragmentShader = `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      uniform float time;
+      uniform vec2 mouseInfluence;
+
+      vec3 hsv2rgb(vec3 c) {
+        vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+        vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+        return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+      }
+
+      void main() {
+        float hue = 0.6 + sin(vUv.y * 3.0 + time * 0.2) * 0.2;
+        float sat = 0.7 + sin(time * 0.5) * 0.2;
+        float val = 0.85;
+        vec3 baseColor = hsv2rgb(vec3(hue, sat, val));
+        float pattern = sin(vUv.y * 20.0 + time * 4.0) * cos(vUv.x * 15.0 + time * 3.0) * 0.5 + 0.5;
+        pattern *= sin(vUv.y * 8.0 - time * 2.0) * 0.5 + 0.5;
+        vec3 iridescence = vec3(
+          sin(time * 0.7 + vUv.y * 8.0 + mouseInfluence.x),
+          cos(time * 0.6 + vUv.x * 7.0 + mouseInfluence.y * 0.5),
+          sin(time * 0.9 + vUv.y * 9.0)
+        ) * 0.4;
+        vec3 color = baseColor * pattern + iridescence;
+        vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+        float diffuse = max(dot(vNormal, lightDir), 0.6);
+        vec3 viewDir = normalize(-vPosition);
+        vec3 halfVector = normalize(lightDir + viewDir);
+        float specular = pow(max(dot(vNormal, halfVector), 0.0), 64.0);
+        float edgeFactor = pow(1.0 - dot(vNormal, viewDir), 3.0);
+        vec3 edgeGlow = vec3(0.2, 0.9, 0.8) * edgeFactor * (0.2 + length(mouseInfluence) * 0.1);
+        float pulse = sin(time * 3.0) * 0.5 + 0.5;
+        edgeGlow *= 0.8 + pulse * 0.4;
+        gl_FragColor = vec4(color * diffuse + specular * vec3(0.9, 1.0, 0.95) + edgeGlow, 1.0);
+      }
+    `;
+    
+    const prismMaterial = new THREE.ShaderMaterial({
+      vertexShader: prismVertexShader,
+      fragmentShader: prismFragmentShader,
+      uniforms: { 
+        time: { value: 0 },
+        mouseInfluence: { value: new THREE.Vector2(0, 0) }
+      },
+      side: THREE.DoubleSide
+    });
+    
+    prismCore = new THREE.Group();
+    for (let i = 0; i < 8; i++) {
+      const prism = new THREE.Mesh(prismGeometry, prismMaterial);
+      prism.rotation.y = (i / 8) * Math.PI * 2;
+      prism.rotation.z = Math.PI / 4;
+      prism.scale.set(0.8 + Math.sin(i * 0.5) * 0.2, 1, 0.8 + Math.cos(i * 0.5) * 0.2);
+      prismCore.add(prism);
+    }
+    scene.add(prismCore);
+    
+    const createSpline = () => {
+      const points = [];
+      const segments = 24;
+      const radius = 1;
+      const height = 2;
+      const spiralTurns = 4;
+      for (let i = 0; i <= segments; i++) {
+        const t = i / segments;
+        const angle = t * Math.PI * 2 * spiralTurns;
+        const r = radius * (0.8 + Math.sin(t * Math.PI * 3) * 0.2);
+        points.push(new THREE.Vector3(
+          Math.cos(angle) * r,
+          t * height - height/2,
+          Math.sin(angle) * r
+        ));
+      }
+      return new THREE.CatmullRomCurve3(points);
+    };
+    
+    const veinGeometry = new THREE.TubeGeometry(createSpline(), 64, 0.08, 8, false);
+    const veinVertexShader = `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      uniform float time;
+      uniform vec2 mouseInfluence;
+
+      void main() {
+        vUv = uv;
+        vNormal = normal;
+        vPosition = position;
+        float waveX = sin(time * 2.5 + position.y * 8.0 + position.x * 2.0) * 0.12;
+        float waveZ = cos(time * 2.2 + position.y * 7.0 + position.z * 2.0) * 0.12;
+        vec3 transformed = position;
+        transformed.x += waveX + mouseInfluence.x * 0.05 * sin(position.y * 10.0);
+        transformed.z += waveZ + mouseInfluence.y * 0.05 * cos(position.y * 10.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+      }
+    `;
+    
+    const veinFragmentShader = `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      uniform float time;
+      
+      void main() {
+        vec3 color1 = vec3(0.9, 0.4, 0.8);
+        vec3 color2 = vec3(0.4, 0.2, 0.9);
+        float t = sin(time * 0.5) * 0.5 + 0.5;
+        vec3 baseColor = mix(color1, color2, t);
+        float pulse = sin(vUv.y * 50.0 - time * 8.0) * 0.5 + 0.5;
+        pulse *= sin(vUv.y * 20.0 + time * 4.0) * 0.5 + 0.5;
+        float secondaryPulse = sin(vUv.y * 30.0 - time * 6.0 + vUv.x * 5.0) * 0.5 + 0.5;
+        pulse = mix(pulse, secondaryPulse, 0.3);
+        vec3 color = baseColor * pulse;
+        vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+        float diffuse = max(dot(vNormal, lightDir), 0.7);
+        vec3 viewDir = normalize(-vPosition);
+        vec3 halfVector = normalize(lightDir + viewDir);
+        float specular = pow(max(dot(vNormal, halfVector), 0.0), 128.0);
+        vec3 accent = vec3(1.0, 0.4, 0.8) * sin(time * 4.0 + vUv.y * 12.0) * 0.3;
+        float energyFlow = pow(sin(vUv.y * 60.0 - time * 10.0) * 0.5 + 0.5, 4.0) * 0.6;
+        gl_FragColor = vec4(color * diffuse + specular * vec3(1.0, 0.8, 0.9) + accent + vec3(energyFlow), 1.0);
+      }
+    `;
+    
+    const veinMaterial = new THREE.ShaderMaterial({
+      vertexShader: veinVertexShader,
+      fragmentShader: veinFragmentShader,
+      uniforms: { 
+        time: { value: 0 },
+        mouseInfluence: { value: new THREE.Vector2(0, 0) }
+      },
+      side: THREE.DoubleSide
+    });
+    
+    energyVeins = new THREE.Group();
+    for (let i = 0; i < 16; i++) {
+      const vein = new THREE.Mesh(veinGeometry, veinMaterial);
+      vein.rotation.y = (i / 16) * Math.PI * 2;
+      vein.scale.set(0.9 + Math.random() * 0.2, 1, 0.9 + Math.random() * 0.2);
+      vein.userData = { pulseOffset: Math.random() * Math.PI * 2 };
+      energyVeins.add(vein);
+    }
+    scene.add(energyVeins);
+    
+    const shardGeometries = [
+      new THREE.OctahedronGeometry(0.1, 0),
+      new THREE.TetrahedronGeometry(0.12, 0),
+      new THREE.DodecahedronGeometry(0.09, 0)
+    ];
+    
+    const shardVertexShader = `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      uniform float time;
+      uniform float uniqueOffset;
+
+      void main() {
+        vUv = uv;
+        vNormal = normal;
+        float breathingScale = sin(time * 2.0 + uniqueOffset) * 0.05 + 1.0;
+        vec3 breathingPos = position * breathingScale;
+        vec3 transformed = breathingPos;
+        transformed += normal * sin(time * 3.5 + uniqueOffset + length(position) * 10.0) * 0.03;
+        vPosition = transformed;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+      }
+    `;
+    
+    const shardFragmentShader = `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vPosition;
+      uniform float time;
+      uniform float uniqueOffset;
+      uniform vec3 color;
+
+      void main() {
+        vec3 baseColor = color;
+        float facet = abs(dot(vNormal, vec3(0.0, 0.0, 1.0)));
+        facet = pow(facet, 1.5) * 0.8 + 0.2;
+        vec3 iridescence = vec3(
+          sin(time * 0.7 + facet * 10.0 + uniqueOffset),
+          cos(time * 0.8 + facet * 8.0 + uniqueOffset * 0.5),
+          sin(time * 0.9 + facet * 12.0 + uniqueOffset * 0.7)
+        ) * 0.5;
+        vec3 color = baseColor * facet + iridescence;
+        vec3 lightDir = normalize(vec3(1.0, 1.0, 1.0));
+        vec3 viewDir = normalize(-vPosition);
+        vec3 halfVector = normalize(lightDir + viewDir);
+        float specular = pow(max(dot(vNormal, halfVector), 0.0), 128.0);
+        vec3 glow = baseColor * 0.3 * (sin(time * 3.0 + uniqueOffset) * 0.5 + 0.5);
+        float innerRefraction = pow(1.0 - abs(dot(vNormal, viewDir)), 4.0) * 0.6;
+        vec3 refractionColor = mix(baseColor, vec3(1.0), 0.8) * innerRefraction;
+        gl_FragColor = vec4(color + specular * vec3(1.0, 0.9, 0.7) + glow + refractionColor, 1.0);
+      }
+    `;
+    
+    const createShardMaterial = (hue) => {
+      const color = new THREE.Color().setHSL(hue, 0.9, 0.6);
+      return new THREE.ShaderMaterial({
+        vertexShader: shardVertexShader,
+        fragmentShader: shardFragmentShader,
+        uniforms: { 
+          time: { value: 0 },
+          uniqueOffset: { value: Math.random() * Math.PI * 2 },
+          color: { value: color }
+        },
+        side: THREE.DoubleSide
+      });
+    };
+    
+    crystalShards = new THREE.Group();
+    const shardCount = 350;
+    for (let i = 0; i < shardCount; i++) {
+      const geoIndex = Math.floor(Math.random() * shardGeometries.length);
+      const hue = (i / shardCount) * 0.7 + 0.1 + Math.random() * 0.2;
+      const shard = new THREE.Mesh(shardGeometries[geoIndex], createShardMaterial(hue));
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 2;
+      const torusRadius = 1.8;
+      const tubeRadius = 0.4;
+      shard.position.set(
+        (torusRadius + tubeRadius * Math.cos(phi)) * Math.cos(theta),
+        tubeRadius * Math.sin(phi),
+        (torusRadius + tubeRadius * Math.cos(phi)) * Math.sin(theta)
+      );
+      shard.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      shard.scale.multiplyScalar(0.8 + Math.random() * 0.4);
+      shard.userData = { 
+        orbitSpeed: 0.05 + Math.random() * 0.05,
+        theta: theta,
+        phi: phi,
+        radius: torusRadius + Math.random() * 0.2,
+        pulseSpeed: 0.5 + Math.random() * 1.0
+      };
+      crystalShards.add(shard);
+    }
+    scene.add(crystalShards);
+    
+    const particleCount = 5000;
+    const particlesGeometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(particleCount * 3);
+    const colors = new Float32Array(particleCount * 3);
+    const sizes = new Float32Array(particleCount);
+    for (let i = 0; i < particleCount; i++) {
+      const i3 = i * 3;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 2;
+      const torusRadius = 2;
+      const tubeRadius = 0.8;
+      positions[i3] = (torusRadius + tubeRadius * Math.cos(phi)) * Math.cos(theta);
+      positions[i3 + 1] = tubeRadius * Math.sin(phi);
+      positions[i3 + 2] = (torusRadius + tubeRadius * Math.cos(phi)) * Math.sin(theta);
+      const hue = (theta / (Math.PI * 2)) * 0.7 + 0.2;
+      const sat = 0.6 + Math.random() * 0.4;
+      const light = 0.6 + Math.random() * 0.4;
+      const color = new THREE.Color().setHSL(hue, sat, light);
+      colors[i3] = color.r;
+      colors[i3 + 1] = color.g;
+      colors[i3 + 2] = color.b;
+      sizes[i] = 0.02 + Math.random() * 0.04;
+    }
+    particlesGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    particlesGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    particlesGeometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+    
+    const particleVertexShader = `
+      attribute float size;
+      varying vec3 vColor;
+      uniform float time;
+      void main() {
+        vColor = color;
+        float pulse = sin(time * 2.0 + position.x * 5.0 + position.y * 3.0 + position.z * 4.0) * 0.3 + 1.0;
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = size * pulse * (300.0 / -mvPosition.z);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `;
+    
+    const particleFragmentShader = `
+      varying vec3 vColor;
+      void main() {
+        float distanceToCenter = length(gl_PointCoord - vec2(0.5));
+        if (distanceToCenter > 0.5) discard;
+        float strength = 1.0 - (distanceToCenter * 2.0);
+        strength = pow(strength, 1.5);
+        gl_FragColor = vec4(vColor, strength);
+      }
+    `;
+    
+    const particleMaterial = new THREE.ShaderMaterial({
+      vertexShader: particleVertexShader,
+      fragmentShader: particleFragmentShader,
+      uniforms: { time: { value: 0 } },
+      transparent: true,
+      vertexColors: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    
+    particleField = new THREE.Points(particlesGeometry, particleMaterial);
+    scene.add(particleField);
+    
+    const rayGeometry = new THREE.BufferGeometry();
+    const rayPositions = new Float32Array(rayParticleCount * 3);
+    const rayColors = new Float32Array(rayParticleCount * 3);
+    const raySizes = new Float32Array(rayParticleCount);
+    const rayVelocities = new Float32Array(rayParticleCount * 3);
+    const rayLifeProgress = new Float32Array(rayParticleCount);
+
+    for (let i = 0; i < rayParticleCount; i++) {
+      const i3 = i * 3;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI;
+      const radius = 1.2;
+      rayPositions[i3] = Math.sin(phi) * Math.cos(theta) * radius;
+      rayPositions[i3 + 1] = Math.sin(phi) * Math.sin(theta) * radius;
+      rayPositions[i3 + 2] = Math.cos(phi) * radius;
+      
+      const vel = new THREE.Vector3(
+        rayPositions[i3],
+        rayPositions[i3 + 1],
+        rayPositions[i3 + 2]
+      ).normalize().multiplyScalar(0.05 + Math.random() * 0.03);
+      rayVelocities[i3] = vel.x;
+      rayVelocities[i3 + 1] = vel.y;
+      rayVelocities[i3 + 2] = vel.z;
+      
+      const t = Math.random();
+      const emberColor = new THREE.Color().lerpColors(
+        new THREE.Color(1.0, 0.1, 0.0),
+        new THREE.Color(1.0, 1.0, 0.2),
+        t
+      );
+      rayColors[i3] = emberColor.r;
+      rayColors[i3 + 1] = emberColor.g;
+      rayColors[i3 + 2] = emberColor.b;
+      
+      raySizes[i] = 0.08 + Math.random() * 0.06;
+      rayLifeProgress[i] = Math.random();
+    }
+    
+    rayGeometry.setAttribute('position', new THREE.BufferAttribute(rayPositions, 3));
+    rayGeometry.setAttribute('color', new THREE.BufferAttribute(rayColors, 3));
+    rayGeometry.setAttribute('size', new THREE.BufferAttribute(raySizes, 1));
+    rayGeometry.setAttribute('velocity', new THREE.BufferAttribute(rayVelocities, 3));
+    rayGeometry.setAttribute('lifeProgress', new THREE.BufferAttribute(rayLifeProgress, 1));
+    
+    const rayVertexShader = `
+      attribute float size;
+      attribute vec3 velocity;
+      attribute float lifeProgress;
+      varying vec3 vColor;
+      varying float vLife;
+      uniform float time;
+      
+      void main() {
+        vColor = color;
+        float progress = mod(lifeProgress + time * 0.5, 1.0);
+        vLife = 1.0 - progress;
+        vec3 animatedPosition = position + velocity * progress * 4.0;
+        
+        float flicker = sin(time * 15.0 + lifeProgress * 25.0) * 0.3 + 1.0;
+        vec4 mvPosition = modelViewMatrix * vec4(animatedPosition, 1.0);
+        gl_PointSize = size * vLife * flicker * (500.0 / -mvPosition.z);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `;
+    
+    const rayFragmentShader = `
+      varying vec3 vColor;
+      varying float vLife;
+      
+      void main() {
+        vec2 coord = gl_PointCoord - vec2(0.5);
+        float distanceToCenter = length(coord);
+        if (distanceToCenter > 0.5) discard;
+        
+        float strength = 1.0 - distanceToCenter * 2.0;
+        strength = pow(strength, 3.0);
+        
+        float noise = sin(distanceToCenter * 30.0 + vLife * 10.0) * cos(distanceToCenter * 25.0) * 0.3 + 0.7;
+        strength *= noise;
+        
+        vec3 finalColor = vColor * (2.5 * vLife);
+        gl_FragColor = vec4(finalColor, strength * vLife * 1.5);
+      }
+    `;
+    
+    const rayMaterial = new THREE.ShaderMaterial({
+      vertexShader: rayVertexShader,
+      fragmentShader: rayFragmentShader,
+      uniforms: { time: { value: 0 } },
+      transparent: true,
+      vertexColors: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    
+    rayParticles = new THREE.Points(rayGeometry, rayMaterial);
+    scene.add(rayParticles);
+    
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.4,
+      0.3,
+      0.6
+    );
+    composer.addPass(bloomPass);
+    
+    const chromaticAberrationShader = {
+      uniforms: {
+        'tDiffuse': { value: null },
+        'amount': { value: 0.003 },
+        'time': { value: 0 }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float amount;
+        uniform float time;
+        varying vec2 vUv;
+
+        void main() {
+          float aberrationAmount = amount * (0.8 + sin(time * 1.2) * 0.2);
+          float angle = time * 0.2;
+          vec2 dir = vec2(cos(angle), sin(angle)) * aberrationAmount;
+          vec4 colorR = texture2D(tDiffuse, vUv + dir);
+          vec4 colorG = texture2D(tDiffuse, vUv);
+          vec4 colorB = texture2D(tDiffuse, vUv - dir);
+          gl_FragColor = vec4(colorR.r, colorG.g, colorB.b, 1.0);
+        }
+      `
+    };
+    
+    const chromaticAberrationPass = new ShaderPass(chromaticAberrationShader);
+    composer.addPass(chromaticAberrationPass);
+    
+    const vignetteShader = {
+      uniforms: {
+        'tDiffuse': { value: null },
+        'darkness': { value: 1.2 },
+        'offset': { value: 0.9 }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float darkness;
+        uniform float offset;
+        varying vec2 vUv;
+
+        void main() {
+          vec4 color = texture2D(tDiffuse, vUv);
+          vec2 uv = (vUv - 0.5) * 2.0;
+          float vignetteAmount = smoothstep(offset, offset - 0.05, length(uv));
+          color.rgb *= mix(1.0, darkness, 1.0 - vignetteAmount);
+          gl_FragColor = color;
+        }
+      `
+    };
+    
+    composer.addPass(new ShaderPass(vignetteShader));
+    composer.addPass(new OutputPass());
+    
+    window.addEventListener('resize', onWindowResize);
+    window.addEventListener('mousemove', (event) => {
+      mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+      mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+      targetRotation.x = mouse.x * 0.2;
+      targetRotation.y = mouse.y * 0.2;
+    });
+  }
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const time = clock.getElapsedTime();
+    
+    prismCore.children.forEach(prism => {
+      prism.material.uniforms.time.value = time;
+      prism.material.uniforms.mouseInfluence.value.lerp(targetRotation, 0.05);
+    });
+    
+    energyVeins.children.forEach(vein => {
+      vein.material.uniforms.time.value = time;
+      vein.material.uniforms.mouseInfluence.value.lerp(targetRotation, 0.05);
+      const pulse = Math.sin(time * 0.8 + vein.userData.pulseOffset) * 0.05 + 1;
+      vein.scale.setScalar(pulse);
+    });
+    
+    crystalShards.children.forEach(shard => {
+      shard.material.uniforms.time.value = time;
+      shard.userData.theta += shard.userData.orbitSpeed * (0.5 + Math.sin(time * 0.2) * 0.1);
+      shard.userData.phi += shard.userData.orbitSpeed * 0.7;
+      const torusRadius = shard.userData.radius;
+      const tubeRadius = 0.4;
+      const pulse = Math.sin(time * shard.userData.pulseSpeed) * 0.1 + 1.0;
+      shard.position.set(
+        (torusRadius + tubeRadius * Math.cos(shard.userData.phi)) * Math.cos(shard.userData.theta),
+        tubeRadius * Math.sin(shard.userData.phi) + Math.sin(time * 0.5) * 0.1,
+        (torusRadius + tubeRadius * Math.cos(shard.userData.phi)) * Math.sin(shard.userData.theta)
+      );
+      shard.rotation.x += 0.02;
+      shard.rotation.y += 0.03;
+      shard.rotation.z += 0.01;
+      shard.scale.setScalar((0.8 + Math.random() * 0.4) * pulse);
+    });
+    
+    particleField.material.uniforms.time.value = time;
+    const positions = particleField.geometry.attributes.position.array;
+    for (let i = 0; i < positions.length; i += 3) {
+      const theta = Math.atan2(positions[i + 2], positions[i]) + 0.003;
+      const radius = Math.sqrt(positions[i] * positions[i] + positions[i + 2] * positions[i + 2]);
+      positions[i] = Math.cos(theta) * radius;
+      positions[i + 2] = Math.sin(theta) * radius;
+      positions[i + 1] += Math.sin(time + radius * 2) * 0.003;
+      if (Math.abs(positions[i + 1]) > 1.25) {
+        positions[i + 1] *= -0.8;
+      }
+    }
+    particleField.geometry.attributes.position.needsUpdate = true;
+    
+    rayParticles.material.uniforms.time.value = time;
+    const rayPositions = rayParticles.geometry.attributes.position.array;
+    const rayVelocities = rayParticles.geometry.attributes.velocity.array;
+    const rayLifeProgress = rayParticles.geometry.attributes.lifeProgress.array;
+    
+    for (let i = 0; i < rayParticleCount; i++) {
+      const i3 = i * 3;
+      rayLifeProgress[i] = (rayLifeProgress[i] + 0.016) % 1.0;
+      
+      if (rayLifeProgress[i] < 0.016) {
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.random() * Math.PI;
+        const radius = 1.2;
+        rayPositions[i3] = Math.sin(phi) * Math.cos(theta) * radius;
+        rayPositions[i3 + 1] = Math.sin(phi) * Math.sin(theta) * radius;
+        rayPositions[i3 + 2] = Math.cos(phi) * radius;
+      } else {
+        rayPositions[i3] += rayVelocities[i3];
+        rayPositions[i3 + 1] += rayVelocities[i3 + 1];
+        rayPositions[i3 + 2] += rayVelocities[i3 + 2];
+      }
+    }
+    rayParticles.geometry.attributes.position.needsUpdate = true;
+    rayParticles.geometry.attributes.lifeProgress.needsUpdate = true;
+    
+    prismCore.rotation.y += 0.005;
+    prismCore.rotation.x = targetRotation.y * 0.1;
+    energyVeins.rotation.y -= 0.008;
+    energyVeins.rotation.x = -targetRotation.y * 0.05;
+    pointLight.position.set(
+      1.5 * Math.sin(time * 0.6),
+      1.5 + Math.cos(time * 0.5) * 0.5,
+      1.5 * Math.cos(time * 0.7)
+    );
+    
+    composer.passes.forEach(pass => {
+      if (pass.uniforms && pass.uniforms.time !== undefined) {
+        pass.uniforms.time.value = time;
+      }
+    });
+    
+    controls.update();
+    composer.render();
+  }
+
+  function onWindowResize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  setInterval(() => {
+    const hue = Math.random();
+    colorScheme.primary.setHSL(hue, 0.8, 0.5);
+    colorScheme.secondary.setHSL((hue + 0.3) % 1, 0.7, 0.6);
+    colorScheme.accent.setHSL((hue + 0.5) % 1, 0.9, 0.7);
+  }, 10000);
+</script>
